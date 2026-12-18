@@ -67,9 +67,17 @@ export async function POST(req: Request) {
     if (saveError) console.error("Could not save usage:", saveError.message);
 
     return Response.json({ text: result.text, used: used + total });
-  } catch (e) {
+    } catch (e) {
     console.error(e);
-    const msg = e instanceof Error ? e.message : "Provider error";
-    return Response.json({ error: msg }, { status: 500 });
+    const raw = e instanceof Error ? e.message : "";
+    const busy = /high demand|overloaded|rate limit|quota|429|503/i.test(raw);
+    return Response.json(
+      {
+        error: busy
+          ? "This model is busy right now. Please try again in a minute, or switch to the other model."
+          : "Something went wrong. Please try again.",
+      },
+      { status: busy ? 503 : 500 }
+    );
   }
 }
