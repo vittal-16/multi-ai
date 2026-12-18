@@ -1,69 +1,111 @@
-import Image from "next/image";
+"use client";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+
+const LIMIT = 10000;
+const NAMES = { gemini: "Gemini", llama: "Llama (Groq)" } as const;
+type ModelKey = keyof typeof NAMES;
+type Msg = { role: "user" | "assistant"; content: string };
 
 export default function Home() {
+  const router = useRouter();
+  const [model, setModel] = useState<ModelKey>("gemini");
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [used, setUsed] = useState<Record<ModelKey, number>>({ gemini: 0, llama: 0 });
+
+  // Load saved usage; send to login if not signed in
+  useEffect(() => {
+    fetch("/api/usage").then(async (res) => {
+      if (res.status === 401) {
+        router.push("/login");
+        return;
+      }
+      const data = await res.json();
+      setUsed({ gemini: data.gemini ?? 0, llama: data.llama ?? 0 });
+    });
+  }, [router]);
+
+  async function signOut() {
+    await createClient().auth.signOut();
+    router.push("/login");
+    router.refresh();
+  }
+
+  async function send() {
+    if (!input.trim() || loading) return;
+    const next = [...messages, { role: "user" as const, content: input }];
+    setMessages(next);
+    setInput("");
+    setLoading(true);
+
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, messages: next }),
+    });
+    const data = await res.json();
+    setLoading(false);
+
+    if (res.status === 401) {
+      router.push("/login");
+      return;
+    }
+    if (!res.ok) {
+      if (typeof data.used === "number") setUsed((u) => ({ ...u, [model]: data.used }));
+      setMessages([...next, { role: "assistant", content: "Error: " + data.error }]);
+      return;
+    }
+    setMessages([...next, { role: "assistant", content: data.text }]);
+    setUsed((u) => ({ ...u, [model]: data.used }));
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <main className="max-w-2xl mx-auto p-4 space-y-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">Multi-AI</h1>
+        <div className="flex gap-3 text-sm">
+          <button onClick={() => setMessages([])} className="underline">New chat</button>
+          <button onClick={signOut} className="underline">Sign out</button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        {(Object.keys(NAMES) as ModelKey[]).map((k) => (
+          <button
+            key={k}
+            onClick={() => setModel(k)}
+            className={`p-2 rounded border text-sm ${model === k ? "bg-black text-white" : ""}`}
+          >
+            {NAMES[k]}
+            <div>{used[k]} / {LIMIT}</div>
+          </button>
+        ))}
+      </div>
+
+      <div className="space-y-2 min-h-64">
+        {messages.map((m, i) => (
+          <div key={i} className={m.role === "user" ? "text-right" : ""}>
+            <span className="inline-block bg-gray-100 text-black rounded p-2 whitespace-pre-wrap">
+              {m.content}
+            </span>
+          </div>
+        ))}
+        {loading && <p>Thinking...</p>}
+      </div>
+
+      <div className="flex gap-2">
+        <input
+          className="flex-1 border rounded p-2"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && send()}
+          placeholder={`Message ${NAMES[model]}...`}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+        <button onClick={send} className="px-4 rounded bg-black text-white">Send</button>
+      </div>
+    </main>
   );
 }
